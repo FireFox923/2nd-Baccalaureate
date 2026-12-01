@@ -81,7 +81,7 @@ footer .credits{margin-top:4px;font-size:.92rem}
         <div><label for="student">اسم الطالب</label><input id="student" required maxlength="60"></div>
         <div><label for="subject">المادة</label><input id="subject" required maxlength="40" placeholder="مثال: برمجة"></div>
         <div><label for="description">وصف المشروع</label><textarea id="description" rows="4" placeholder="اكتب تفاصيل المشروع هنا..."></textarea></div>
-        <div><label for="files">الملفات (مجموعها أقل من 5 جيجا)</label><input id="files" type="file" multiple></div>
+        <div><label for="files">الملفات (مجموعها أقل من 5 جيجا — المعاينة والتحميل المباشر لملفات حتى 8 ميجابايت)</label><input id="files" type="file" multiple></div>
         <div id="uploadProgressWrap" class="progress-wrap" hidden>
           <div class="progress-meta">
             <span id="progressLabel">جاري التحميل...</span>
@@ -277,15 +277,43 @@ async function dataUrlToBlob(src, mimeType) {
     const rawBlob = await resp.blob();
     return new Blob([rawBlob], { type: mimeType || rawBlob.type || "application/octet-stream" });
   }
-  const parts = src.split(",");
-  if (parts.length < 2) return null;
-  const header = parts[0];
-  const body = parts[1];
+  const commaIdx = src.indexOf(",");
+  if (commaIdx === -1) return null;
+  const header = src.slice(0, commaIdx);
+  const body = src.slice(commaIdx + 1);
   const isBase64 = /;base64/i.test(header);
-  const bytes = isBase64
-    ? Uint8Array.from(atob(body), ch => ch.charCodeAt(0))
-    : new TextEncoder().encode(decodeURIComponent(body));
+  if (isBase64) {
+    const clean = body.replace(/\s+/g, "");
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType || "application/octet-stream" });
+  }
+  const bytes = new TextEncoder().encode(decodeURIComponent(body));
   return new Blob([bytes], { type: mimeType || "application/octet-stream" });
+}
+
+async function triggerDownload(file) {
+  const src = file.url || file.data;
+  if (!src) return;
+  try {
+    const mime = guessMimeType(file.name, src);
+    const blob = await dataUrlToBlob(src, mime);
+    if (!blob) throw new Error("Empty blob");
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = file.name || "file";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+  } catch (e) {
+    console.error(e);
+    window.open(src, "_blank", "noopener,noreferrer");
+  }
 }
 
 function closeActivePreview(box) {
@@ -466,15 +494,15 @@ function showProjects() {
         viewBtn.type = "button";
         viewBtn.onclick = () => renderFilePreview(box, f);
 
-        const link = make("a", "⬇️ تحميل");
-        link.href = href;
-        link.download = f.name;
+        const dlBtn = make("button", "⬇️ تحميل");
+        dlBtn.type = "button";
+        dlBtn.onclick = () => triggerDownload(f);
 
-        actions.append(viewBtn, link);
+        actions.append(viewBtn, dlBtn);
         row.append(actions);
         box.append(row);
       } else {
-        box.append(make("small", "📎 " + f.name));
+        box.append(make("small", "📎 " + f.name + " (حجمه أكبر من 8 ميجابايت ولا يُحفظ داخل قاعدة البيانات النصية)"));
       }
     });
 
