@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مشاريع ثانية بكالوريا</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--text:#172033;--muted:#667089;--main:#3457d5;--line:#dfe3ee;--bad:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#10141f;--card:#1a2030;--text:#eef1f8;--muted:#9aa4bd;--main:#7390ff;--line:#2c354b;--bad:#ff7b6e}}
+*{box-sizing:border-box}
+body{margin:0;font-family:Tahoma,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);line-height:1.7}
+header,main{max-width:900px;margin:auto;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:1.5rem;margin:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px;overflow-wrap:anywhere}
+.card h2{margin:0 0 6px;font-size:1.15rem}
+.desc{color:var(--muted);white-space:pre-wrap;margin:0 0 10px}
+input,textarea,button{font:inherit;border-radius:9px;border:1px solid var(--line);padding:9px 12px}
+input,textarea{width:100%;background:var(--bg);color:var(--text);margin-bottom:10px}
+button{background:var(--main);color:#fff;border:0;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+button.ghost{background:transparent;color:var(--main);border:1px solid var(--line)}
+button.del{background:transparent;color:var(--bad);border:1px solid var(--line)}
+ul{list-style:none;padding:0;margin:0 0 10px}
+li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:8px 0}
+a{color:var(--main)}
+small{color:var(--muted)}
+#msg,#loginMessage{color:var(--bad);min-height:1.7em;font-weight:bold}
+[hidden]{display:none!important}
+label{display:block;font-weight:bold;margin-bottom:4px}
+select{font:inherit;width:100%;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin-bottom:10px}
+h2{font-size:1.15rem;margin-bottom:10px}
+.project p{color:var(--muted);white-space:pre-wrap}
+.project h3{margin:6px 0}
+.project a{display:block;border-top:1px solid var(--line);padding:8px 0}
+.tag{color:var(--main);font-weight:bold}
+.delete{background:transparent;color:var(--bad);border:1px solid var(--line);margin-top:8px}
+.top{background:transparent;color:var(--main);border:1px solid var(--line);border-radius:9px;padding:9px 12px;text-decoration:none}
+footer{text-align:center;color:var(--muted);padding:16px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📁 مشاريع ثانية بكالوريا</h1>
+  <button type="button" id="authBtn" class="top">دخول كناشر</button>
+</header>
+
+<main>
+  <!-- نموذج تسجيل الدخول -->
+  <form id="loginForm" class="card" hidden>
+    <label for="password">كلمة سر الناشر</label>
+    <input id="password" type="password" placeholder="أدخل كلمة السر..." required autocomplete="current-password">
+    <button type="submit" id="loginSubmit">دخول</button>
+    <p id="loginMessage" role="status"></p>
+  </form>
+
+  <!-- صفحة النشر (تظهر بعد تسجيل الدخول) -->
+  <section id="add" hidden>
+    <h2>✍️ مربع نشر مشروع جديد</h2>
+    <form id="form" class="card">
+      <div>
+        <div><label for="title">اسم المشروع</label><input id="title" required maxlength="100"></div>
+        <div><label for="student">اسم الطالب</label><input id="student" required maxlength="60"></div>
+        <div><label for="subject">المادة</label><input id="subject" required maxlength="40" placeholder="مثال: برمجة"></div>
+        <div><label for="description">وصف المشروع</label><textarea id="description" rows="4" placeholder="اكتب تفاصيل المشروع هنا..."></textarea></div>
+        <div><label for="files">الملفات (مجموعها أقل من 5 جيجا)</label><input id="files" type="file" multiple></div>
+        <div><button id="send" type="submit">نشر المشروع</button></div>
+      </div>
+      <p id="message" role="status"></p>
+    </form>
+  </section>
+
+  <!-- قسم البحث وعرض المشاريع -->
+  <div id="publicView">
+    <input id="search" type="search" aria-label="بحث" placeholder="🔍 ابحث باسم المشروع أو الطالب">
+    <section id="projects">
+      <h2>المشاريع</h2>
+      <select id="filter" aria-label="المادة"></select>
+      <div id="list"></div>
+    </section>
+  </div>
+</main>
+
+<footer>© <span id="year"></span> مشاريع ثانية بكالوريا</footer>
+
+<script>
+const MAX = 5 * 1024 * 1024 * 1024; // أقصى حجم لملفات المشروع الواحد: 5 جيجابايت
+const PASSWORD = "789789";
+const $ = id => document.getElementById(id);
+let publisher = false;
+let projects = [];
+
+// ===== قاعدة بيانات IndexedDB لدعم التخزين الكبير (حتى 5 جيجابايت) =====
+const DB_NAME = "BaccProjectsDB";
+const STORE_NAME = "projects";
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = e => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadProjects() {
+  try {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => {
+        const items = req.result || [];
+        items.sort((a, b) => b.id - a.id);
+        resolve(items);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    return [];
+  }
+}
+
+async function saveProjectDB(project) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).put(project);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function deleteProjectDB(id) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).delete(id);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+// =========================================================================
+
+function make(tag, text, className) {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+
+function showSubjects() {
+  const subjects = [...new Set(projects.map(p => p.subject))];
+  const selected = $("filter").value;
+  $("filter").replaceChildren(new Option("كل المواد", ""), ...subjects.map(s => new Option(s, s)));
+  $("filter").value = subjects.includes(selected) ? selected : "";
+}
+
+function showProjects() {
+  const word = $("search").value.trim().toLowerCase();
+  const subject = $("filter").value;
+  const found = projects.filter(p =>
+    (p.title + " " + p.student).toLowerCase().includes(word) && (!subject || p.subject === subject));
+  $("list").replaceChildren();
+  found.forEach(p => {
+    const box = make("article", "", "project card");
+    box.append(make("span", p.subject, "tag"), make("h3", p.title),
+      make("small", "👤 " + p.student + " • " + p.date), make("p", p.description));
+    p.files.forEach(f => {
+      const link = make("a", "⬇️ " + f.name);
+      // دعم الملفات الكبيرة عبر Blob URL أو الروابط القديمة
+      link.href = f.blob ? URL.createObjectURL(f.blob) : f.data;
+      link.download = f.name;
+      box.append(link);
+    });
+    if (publisher) {
+      const del = make("button", "🗑️ مسح", "delete");
+      del.type = "button";
+      del.onclick = async () => {
+        if (!confirm("تمسح المشروع «" + p.title + "»؟")) return;
+        try {
+          await deleteProjectDB(p.id);
+          projects = projects.filter(x => x.id !== p.id);
+          showSubjects();
+          showProjects();
+        } catch (e) {
+          alert("حدث خطأ أثناء مسح المشروع.");
+        }
+      };
+      box.append(del);
+    }
+    $("list").append(box);
+  });
+  if (!found.length) $("list").append(make("div", projects.length ? "لا توجد نتائج." : "لا توجد مشاريع بعد.", "empty"));
+}
+
+$("form").addEventListener("submit", async function (event) {
+  event.preventDefault();
+  if (!publisher) return;
+  const title = $("title").value.trim();
+  const student = $("student").value.trim();
+  const subject = $("subject").value.trim();
+  const description = $("description").value.trim();
+  const files = Array.from($("files").files);
+  if (!title || !student || !subject) {
+    $("message").style.color = "var(--bad)";
+    $("message").textContent = "أكمل البيانات المطلوبة.";
+    return;
+  }
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX) {
+    $("message").style.color = "var(--bad)";
+    $("message").textContent = "الملفات أكبر من 5 جيجا.";
+    return;
+  }
+  $("send").disabled = true;
+  $("message").style.color = "var(--muted)";
+  $("message").textContent = "جاري رفع وحفظ الملفات...";
+  try {
+    // تخزين الملفات مباشرة كـ Blob لدعم المساحات الكبيرة حتى 5 جيجا بدون استهلاك الذاكرة
+    const saved = files.map(file => ({ name: file.name, blob: file }));
+    const project = {
+      id: Date.now(),
+      title,
+      student,
+      subject,
+      description,
+      files: saved,
+      date: new Date().toLocaleDateString("ar-EG")
+    };
+    await saveProjectDB(project);
+    projects.unshift(project);
+    this.reset();
+    $("message").style.color = "green";
+    $("message").textContent = "تم نشر المشروع بنجاح ✅";
+    showSubjects();
+    showProjects();
+  } catch (e) {
+    $("message").style.color = "var(--bad)";
+    $("message").textContent = "لم يتم الحفظ، تأكد من توفر مساحة كافية على جهازك.";
+  } finally {
+    $("send").disabled = false;
+  }
+});
+
+// التحكم في الدخول والخروج وفتح صفحة النشر
+function setPublisher(value) {
+  publisher = value;
+  $("add").hidden = !value;
+  $("publicView").hidden = value;
+  $("loginForm").hidden = true;
+  $("loginForm").reset();
+  $("loginMessage").textContent = "";
+  $("message").textContent = "";
+  $("authBtn").textContent = value ? "العودة للمشاريع (خروج)" : "دخول كناشر";
+  showProjects();
+}
+
+$("authBtn").onclick = () => {
+  if (publisher) return setPublisher(false);
+  $("loginForm").hidden = !$("loginForm").hidden;
+  $("publicView").hidden = !$("loginForm").hidden;
+  if (!$("loginForm").hidden) $("password").focus();
+};
+
+function handleLogin(event) {
+  if (event) event.preventDefault();
+  if ($("password").value.trim() === PASSWORD) {
+    setPublisher(true);
+  } else {
+    $("loginMessage").textContent = "كلمة السر غير صحيحة.";
+  }
+}
+
+$("loginForm").addEventListener("submit", handleLogin);
+$("loginSubmit").addEventListener("click", handleLogin);
+
+$("search").oninput = showProjects;
+$("filter").onchange = showProjects;
+$("year").textContent = new Date().getFullYear();
+
+// تحميل المشاريع المحفوظة عند فتح الصفحة
+loadProjects().then(data => {
+  projects = data;
+  showSubjects();
+  showProjects();
+});
+</script>
+</body>
+</html>
