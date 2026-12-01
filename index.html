@@ -36,9 +36,18 @@ button.del-btn{width:auto;margin:0;background:transparent;color:var(--bad);borde
 button.confirm-btn{background:var(--bad);color:#fff}
 .project p{color:var(--muted);white-space:pre-wrap}
 .project h3{margin:6px 0}
-.project a{display:block;border-top:1px solid var(--line);padding:8px 0}
+.file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:8px 0}
+.file-actions{display:flex;align-items:center;gap:12px}
+.file-actions button{width:auto;margin:0;padding:5px 10px;font-size:.9rem}
 .tag{color:var(--main);font-weight:bold}
 .top{background:transparent;color:var(--main);border:1px solid var(--line);border-radius:9px;padding:9px 12px;text-decoration:none}
+.preview-box{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg)}
+.preview-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.preview-head button{width:auto;margin:0;padding:4px 10px;background:transparent;color:var(--bad);border:1px solid var(--line)}
+.preview-box iframe,.preview-box img,.preview-box video,.preview-box audio{max-width:100%;width:100%;border-radius:8px;border:0}
+.preview-box iframe{height:420px;background:#fff}
+.preview-box img{max-height:420px;width:auto;display:block;margin:auto}
+.preview-box pre{margin:0;white-space:pre-wrap;max-height:360px;overflow:auto;font-family:inherit}
 footer{text-align:center;color:var(--muted);padding:16px}
 footer .credits{margin-top:4px;font-size:.92rem}
 </style>
@@ -186,6 +195,71 @@ function fileToDataUrl(file) {
   });
 }
 
+function renderFilePreview(box, file) {
+  const existing = box.querySelector(".preview-box");
+  if (existing) {
+    const sameFile = existing.dataset.fileName === file.name;
+    existing.remove();
+    if (sameFile) return;
+  }
+
+  const src = file.url || file.data;
+  if (!src) return;
+
+  const preview = make("div", "", "preview-box");
+  preview.dataset.fileName = file.name;
+
+  const head = make("div", "", "preview-head");
+  head.append(make("strong", "معاينة: " + file.name));
+  const closeBtn = make("button", "إغلاق");
+  closeBtn.type = "button";
+  closeBtn.onclick = () => preview.remove();
+  head.append(closeBtn);
+  preview.append(head);
+
+  const lower = (file.name || "").toLowerCase();
+  const isImage = src.startsWith("data:image/") || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(lower);
+  const isVideo = src.startsWith("data:video/") || /\.(mp4|webm|ogg|mov)$/i.test(lower);
+  const isAudio = src.startsWith("data:audio/") || /\.(mp3|wav|ogg|m4a)$/i.test(lower);
+  const isPdf = src.startsWith("data:application/pdf") || /\.pdf$/i.test(lower);
+  const isText = src.startsWith("data:text/") || /\.(txt|csv|json|xml|html?|css|js|py|cpp|c|java|md)$/i.test(lower);
+
+  if (isImage) {
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = file.name;
+    preview.append(img);
+  } else if (isVideo) {
+    const vid = document.createElement("video");
+    vid.src = src;
+    vid.controls = true;
+    preview.append(vid);
+  } else if (isAudio) {
+    const aud = document.createElement("audio");
+    aud.src = src;
+    aud.controls = true;
+    preview.append(aud);
+  } else if (isText && src.startsWith("data:")) {
+    fetch(src)
+      .then(r => r.text())
+      .then(txt => preview.append(make("pre", txt)))
+      .catch(() => {
+        const frame = document.createElement("iframe");
+        frame.src = src;
+        preview.append(frame);
+      });
+  } else if (isPdf || src.startsWith("http")) {
+    const frame = document.createElement("iframe");
+    frame.src = src;
+    frame.title = file.name;
+    preview.append(frame);
+  } else {
+    preview.append(make("small", "لا تتوفر معاينة مدمجة لهذا النوع من الملفات، يمكنك استخدام زر التحميل."));
+  }
+
+  box.append(preview);
+}
+
 async function loadProjects() {
   try {
     const res = await fetch(`${DB_URL}/projects.json`);
@@ -251,10 +325,21 @@ function showProjects() {
     (p.files || []).forEach(f => {
       const href = f.url || f.data;
       if (href) {
-        const link = make("a", "⬇️ " + f.name);
+        const row = make("div", "", "file-row");
+        row.append(make("span", "📎 " + f.name));
+
+        const actions = make("div", "", "file-actions");
+        const viewBtn = make("button", "👁️ عرض");
+        viewBtn.type = "button";
+        viewBtn.onclick = () => renderFilePreview(box, f);
+
+        const link = make("a", "⬇️ تحميل");
         link.href = href;
         link.download = f.name;
-        box.append(link);
+
+        actions.append(viewBtn, link);
+        row.append(actions);
+        box.append(row);
       } else {
         box.append(make("small", "📎 " + f.name));
       }
