@@ -26,6 +26,10 @@ small{color:var(--muted)}
 [hidden]{display:none!important}
 label{display:block;font-weight:bold;margin-bottom:4px}
 h2{font-size:1.15rem;margin-bottom:10px}
+.progress-wrap{margin:10px 0 8px}
+.progress-meta{display:flex;justify-content:space-between;align-items:center;font-size:.9rem;color:var(--muted);margin-bottom:5px}
+.progress-track{width:100%;height:11px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.progress-fill{height:100%;width:0%;background:var(--main);transition:width .2s ease}
 .bulk-box{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:8px}
 .bulk-box button,.bulk-box label{width:auto;margin:0}
 .check-line{display:inline-flex;align-items:center;gap:8px;font-weight:bold;cursor:pointer}
@@ -43,11 +47,13 @@ button.confirm-btn{background:var(--bad);color:#fff}
 .top{background:transparent;color:var(--main);border:1px solid var(--line);border-radius:9px;padding:9px 12px;text-decoration:none}
 .preview-box{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg)}
 .preview-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
-.preview-head button{width:auto;margin:0;padding:4px 10px;background:transparent;color:var(--bad);border:1px solid var(--line)}
+.preview-head-actions{display:flex;align-items:center;gap:8px}
+.preview-head button,.preview-head a{width:auto;margin:0;padding:4px 10px;font-size:.88rem;text-decoration:none}
+.preview-head button{background:transparent;color:var(--bad);border:1px solid var(--line)}
 .preview-box iframe,.preview-box img,.preview-box video,.preview-box audio{max-width:100%;width:100%;border-radius:8px;border:0}
-.preview-box iframe{height:420px;background:#fff}
-.preview-box img{max-height:420px;width:auto;display:block;margin:auto}
-.preview-box pre{margin:0;white-space:pre-wrap;max-height:360px;overflow:auto;font-family:inherit}
+.preview-box iframe{height:450px;background:#fff}
+.preview-box img{max-height:450px;width:auto;display:block;margin:auto}
+.preview-box pre{margin:0;white-space:pre-wrap;max-height:380px;overflow:auto;font-family:Consolas,monospace;direction:ltr;text-align:left;background:var(--card);padding:10px;border-radius:8px}
 footer{text-align:center;color:var(--muted);padding:16px}
 footer .credits{margin-top:4px;font-size:.92rem}
 </style>
@@ -76,6 +82,15 @@ footer .credits{margin-top:4px;font-size:.92rem}
         <div><label for="subject">المادة</label><input id="subject" required maxlength="40" placeholder="مثال: برمجة"></div>
         <div><label for="description">وصف المشروع</label><textarea id="description" rows="4" placeholder="اكتب تفاصيل المشروع هنا..."></textarea></div>
         <div><label for="files">الملفات (مجموعها أقل من 5 جيجا)</label><input id="files" type="file" multiple></div>
+        <div id="uploadProgressWrap" class="progress-wrap" hidden>
+          <div class="progress-meta">
+            <span id="progressLabel">جاري التحميل...</span>
+            <strong id="progressPercent">0%</strong>
+          </div>
+          <div class="progress-track">
+            <div id="progressBar" class="progress-fill"></div>
+          </div>
+        </div>
         <div><button id="send" type="submit">نشر المشروع</button></div>
       </div>
       <p id="message" class="info" role="status"></p>
@@ -134,6 +149,20 @@ function make(tag, text, className) {
   return e;
 }
 
+function setUploadProgress(percent, label) {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  $("uploadProgressWrap").hidden = false;
+  $("progressBar").style.width = clamped + "%";
+  $("progressPercent").textContent = clamped + "%";
+  if (label) $("progressLabel").textContent = label;
+}
+
+function hideUploadProgress() {
+  $("uploadProgressWrap").hidden = true;
+  $("progressBar").style.width = "0%";
+  $("progressPercent").textContent = "0%";
+}
+
 function resetConfirmState() {
   awaitingConfirm = false;
   $("confirmDeleteBtn").hidden = true;
@@ -186,78 +215,165 @@ function renderManageList() {
   syncManageControls();
 }
 
-function fileToDataUrl(file) {
+function fileToDataUrlWithProgress(file, onFileProgress) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve({ name: file.name, size: file.size, data: reader.result });
+    reader.onprogress = e => {
+      if (e.lengthComputable && onFileProgress) {
+        onFileProgress(e.loaded / e.total);
+      }
+    };
+    reader.onload = () => {
+      if (onFileProgress) onFileProgress(1);
+      resolve({ name: file.name, size: file.size, data: reader.result });
+    };
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
 }
 
-function renderFilePreview(box, file) {
-  const existing = box.querySelector(".preview-box");
-  if (existing) {
-    const sameFile = existing.dataset.fileName === file.name;
-    existing.remove();
-    if (sameFile) return;
+function guessMimeType(fileName, dataUrl) {
+  const lower = (fileName || "").toLowerCase();
+  const extMap = {
+    pdf: "application/pdf",
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    svg: "image/svg+xml",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    txt: "text/plain;charset=utf-8",
+    csv: "text/csv;charset=utf-8",
+    json: "application/json;charset=utf-8",
+    html: "text/html;charset=utf-8",
+    htm: "text/html;charset=utf-8",
+    css: "text/css;charset=utf-8",
+    js: "text/javascript;charset=utf-8",
+    py: "text/plain;charset=utf-8",
+    cpp: "text/plain;charset=utf-8",
+    c: "text/plain;charset=utf-8",
+    java: "text/plain;charset=utf-8",
+    md: "text/markdown;charset=utf-8"
+  };
+  const ext = lower.includes(".") ? lower.split(".").pop() : "";
+  if (extMap[ext]) return extMap[ext];
+
+  if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
+    const match = dataUrl.match(/^data:([^;]+)[;,]/i);
+    if (match && match[1] && match[1] !== "application/octet-stream") {
+      return match[1];
+    }
   }
+  return "application/octet-stream";
+}
+
+async function dataUrlToBlob(src, mimeType) {
+  if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("blob:")) {
+    const resp = await fetch(src);
+    const rawBlob = await resp.blob();
+    return new Blob([rawBlob], { type: mimeType || rawBlob.type || "application/octet-stream" });
+  }
+  const parts = src.split(",");
+  if (parts.length < 2) return null;
+  const header = parts[0];
+  const body = parts[1];
+  const isBase64 = /;base64/i.test(header);
+  const bytes = isBase64
+    ? Uint8Array.from(atob(body), ch => ch.charCodeAt(0))
+    : new TextEncoder().encode(decodeURIComponent(body));
+  return new Blob([bytes], { type: mimeType || "application/octet-stream" });
+}
+
+function closeActivePreview(box) {
+  const existing = box.querySelector(".preview-box");
+  if (!existing) return null;
+  const prevName = existing.dataset.fileName;
+  if (existing.dataset.blobUrl) {
+    URL.revokeObjectURL(existing.dataset.blobUrl);
+  }
+  existing.remove();
+  return prevName;
+}
+
+async function renderFilePreview(box, file) {
+  const closedName = closeActivePreview(box);
+  if (closedName === file.name) return;
 
   const src = file.url || file.data;
   if (!src) return;
 
+  const mime = guessMimeType(file.name, src);
   const preview = make("div", "", "preview-box");
   preview.dataset.fileName = file.name;
 
   const head = make("div", "", "preview-head");
   head.append(make("strong", "معاينة: " + file.name));
+
+  const headActions = make("div", "", "preview-head-actions");
   const closeBtn = make("button", "إغلاق");
   closeBtn.type = "button";
-  closeBtn.onclick = () => preview.remove();
-  head.append(closeBtn);
+  closeBtn.onclick = () => closeActivePreview(box);
+  headActions.append(closeBtn);
+  head.append(headActions);
   preview.append(head);
 
-  const lower = (file.name || "").toLowerCase();
-  const isImage = src.startsWith("data:image/") || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(lower);
-  const isVideo = src.startsWith("data:video/") || /\.(mp4|webm|ogg|mov)$/i.test(lower);
-  const isAudio = src.startsWith("data:audio/") || /\.(mp3|wav|ogg|m4a)$/i.test(lower);
-  const isPdf = src.startsWith("data:application/pdf") || /\.pdf$/i.test(lower);
-  const isText = src.startsWith("data:text/") || /\.(txt|csv|json|xml|html?|css|js|py|cpp|c|java|md)$/i.test(lower);
-
-  if (isImage) {
-    const img = document.createElement("img");
-    img.src = src;
-    img.alt = file.name;
-    preview.append(img);
-  } else if (isVideo) {
-    const vid = document.createElement("video");
-    vid.src = src;
-    vid.controls = true;
-    preview.append(vid);
-  } else if (isAudio) {
-    const aud = document.createElement("audio");
-    aud.src = src;
-    aud.controls = true;
-    preview.append(aud);
-  } else if (isText && src.startsWith("data:")) {
-    fetch(src)
-      .then(r => r.text())
-      .then(txt => preview.append(make("pre", txt)))
-      .catch(() => {
-        const frame = document.createElement("iframe");
-        frame.src = src;
-        preview.append(frame);
-      });
-  } else if (isPdf || src.startsWith("http")) {
-    const frame = document.createElement("iframe");
-    frame.src = src;
-    frame.title = file.name;
-    preview.append(frame);
-  } else {
-    preview.append(make("small", "لا تتوفر معاينة مدمجة لهذا النوع من الملفات، يمكنك استخدام زر التحميل."));
-  }
-
+  const bodyArea = make("div", "", "preview-body");
+  bodyArea.append(make("small", "جاري تجهيز المعاينة..."));
+  preview.append(bodyArea);
   box.append(preview);
+
+  try {
+    const blob = await dataUrlToBlob(src, mime);
+    if (!blob) throw new Error("Empty file");
+    const blobUrl = URL.createObjectURL(blob);
+    preview.dataset.blobUrl = blobUrl;
+
+    const openTabLink = make("a", "تبويب جديد");
+    openTabLink.href = blobUrl;
+    openTabLink.target = "_blank";
+    openTabLink.rel = "noopener noreferrer";
+    headActions.prepend(openTabLink);
+
+    bodyArea.replaceChildren();
+
+    if (mime.startsWith("image/")) {
+      const img = document.createElement("img");
+      img.src = blobUrl;
+      img.alt = file.name;
+      bodyArea.append(img);
+    } else if (mime.startsWith("video/")) {
+      const vid = document.createElement("video");
+      vid.src = blobUrl;
+      vid.controls = true;
+      bodyArea.append(vid);
+    } else if (mime.startsWith("audio/")) {
+      const aud = document.createElement("audio");
+      aud.src = blobUrl;
+      aud.controls = true;
+      bodyArea.append(aud);
+    } else if (
+      mime.startsWith("text/") ||
+      mime === "application/json" ||
+      mime === "application/json;charset=utf-8"
+    ) {
+      const text = await blob.text();
+      bodyArea.append(make("pre", text));
+    } else if (mime === "application/pdf" || mime.startsWith("text/html")) {
+      const frame = document.createElement("iframe");
+      frame.src = blobUrl;
+      frame.title = file.name;
+      bodyArea.append(frame);
+    } else {
+      bodyArea.append(make("small", "المعاينة المباشرة لهذا الصيغة غير مدعومة، يمكنك فتحه في تبويب جديد أو تحميله."));
+    }
+  } catch (err) {
+    console.error(err);
+    bodyArea.replaceChildren(make("small", "تعذر عرض الملف مباشرة في الصفحة، جرّب زر التحميل.", "err"));
+  }
 }
 
 async function loadProjects() {
@@ -279,15 +395,32 @@ async function loadProjects() {
   }
 }
 
-async function saveProjectRTDB(project) {
-  const res = await fetch(`${DB_URL}/projects.json`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(project)
+function saveProjectRTDBWithProgress(project, onSendProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${DB_URL}/projects.json`);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable && onSendProgress) {
+        onSendProgress(e.loaded / e.total);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const created = JSON.parse(xhr.responseText);
+          if (onSendProgress) onSendProgress(1);
+          resolve({ ...project, firebaseKey: created.name });
+        } catch (err) {
+          reject(err);
+        }
+      } else {
+        reject(new Error("HTTP " + xhr.status));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Network error"));
+    xhr.send(JSON.stringify(project));
   });
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  const created = await res.json();
-  return { ...project, firebaseKey: created.name };
 }
 
 async function deleteProjectRTDB(firebaseKey) {
@@ -418,18 +551,28 @@ $("form").addEventListener("submit", async function (event) {
   }
 
   $("send").disabled = true;
-  setMsg($("message"), "جاري حفظ المشروع...", "info");
+  setMsg($("message"), "", "info");
+  setUploadProgress(5, "تجهيز الملفات...");
 
   try {
     const savedFiles = [];
-    for (const file of files) {
+    const totalFiles = files.length;
+
+    for (let i = 0; i < totalFiles; i++) {
+      const file = files[i];
       if (file.size <= 8 * 1024 * 1024) {
-        savedFiles.push(await fileToDataUrl(file));
+        const item = await fileToDataUrlWithProgress(file, ratio => {
+          const overall = ((i + ratio) / totalFiles) * 60;
+          setUploadProgress(overall, `جاري قراءة الملف (${i + 1} من ${totalFiles}): ${file.name}`);
+        });
+        savedFiles.push(item);
       } else {
         savedFiles.push({ name: file.name, size: file.size, largeFile: true });
+        setUploadProgress(((i + 1) / totalFiles) * 60, `تم تسجيل الملف الكبير: ${file.name}`);
       }
     }
 
+    setUploadProgress(65, "جاري رفع المشروع إلى قاعدة البيانات...");
     const project = {
       id: Date.now(),
       title,
@@ -440,7 +583,11 @@ $("form").addEventListener("submit", async function (event) {
       date: new Date().toLocaleDateString("ar-EG")
     };
 
-    const createdProject = await saveProjectRTDB(project);
+    const createdProject = await saveProjectRTDBWithProgress(project, ratio => {
+      setUploadProgress(65 + ratio * 35, "جاري حفظ البيانات...");
+    });
+
+    setUploadProgress(100, "اكتمل التحميل");
     projects.unshift(createdProject);
     this.reset();
     setMsg($("message"), "تم نشر المشروع بنجاح ✅", "ok");
@@ -449,6 +596,7 @@ $("form").addEventListener("submit", async function (event) {
     renderManageList();
   } catch (e) {
     console.error(e);
+    hideUploadProgress();
     setMsg($("message"), "تعذر الحفظ، تحقق من قاعدة البيانات.", "err");
   } finally {
     $("send").disabled = false;
@@ -461,6 +609,7 @@ function setPublisher(value) {
     selectedKeys.clear();
     resetConfirmState();
   }
+  hideUploadProgress();
   $("add").hidden = !value;
   $("publicView").hidden = value;
   $("loginForm").hidden = true;
