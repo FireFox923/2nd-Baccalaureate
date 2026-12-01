@@ -26,6 +26,14 @@ small{color:var(--muted)}
 [hidden]{display:none!important}
 label{display:block;font-weight:bold;margin-bottom:4px}
 h2{font-size:1.15rem;margin-bottom:10px}
+.project-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+.check-wrap{display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:bold;cursor:pointer;color:var(--muted)}
+.check-wrap input[type="checkbox"]{width:auto;margin:0;transform:scale(1.2);cursor:pointer}
+.bulk-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.bulk-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bulk-bar button{width:auto;margin:0}
+button.ghost{background:transparent;color:var(--main);border:1px solid var(--line)}
+button.confirm-del{background:var(--bad);color:#fff}
 .project p{color:var(--muted);white-space:pre-wrap}
 .project h3{margin:6px 0}
 .project a{display:block;border-top:1px solid var(--line);padding:8px 0}
@@ -70,6 +78,18 @@ footer{text-align:center;color:var(--muted);padding:16px}
     <section id="projects">
       <h2>المشاريع</h2>
       <select id="filter" aria-label="المادة"></select>
+
+      <div id="bulkBar" class="bulk-bar" hidden>
+        <label class="check-wrap">
+          <input type="checkbox" id="selectAll">
+          <span>تحديد الكل (<span id="selectedCount">0</span> محدد)</span>
+        </label>
+        <div class="bulk-actions">
+          <button type="button" id="confirmDeleteBtn" class="confirm-del" disabled>✅ تأكيد مسح المحدد</button>
+          <button type="button" id="clearSelectionBtn" class="ghost">إلغاء التحديد</button>
+        </div>
+      </div>
+
       <div id="list"></div>
     </section>
   </div>
@@ -85,6 +105,7 @@ const $ = id => document.getElementById(id);
 
 let publisher = false;
 let projects = [];
+let selectedKeys = new Set();
 
 function setMsg(el, text, type = "info") {
   el.className = type;
@@ -96,6 +117,21 @@ function make(tag, text, className) {
   e.textContent = text;
   if (className) e.className = className;
   return e;
+}
+
+function syncBulkBar(visibleItems = []) {
+  $("bulkBar").hidden = !publisher;
+  if (!publisher) return;
+
+  const validKeys = new Set(projects.map(p => p.firebaseKey).filter(Boolean));
+  selectedKeys = new Set([...selectedKeys].filter(k => validKeys.has(k)));
+
+  const count = selectedKeys.size;
+  $("selectedCount").textContent = count;
+  $("confirmDeleteBtn").disabled = count === 0;
+
+  const visibleKeys = visibleItems.map(p => p.firebaseKey).filter(Boolean);
+  $("selectAll").checked = visibleKeys.length > 0 && visibleKeys.every(k => selectedKeys.has(k));
 }
 
 function fileToDataUrl(file) {
@@ -162,8 +198,27 @@ function showProjects() {
 
   found.forEach(p => {
     const box = make("article", "", "project card");
+
+    const head = make("div", "", "project-head");
+    head.append(make("span", p.subject, "tag"));
+
+    if (publisher && p.firebaseKey) {
+      const checkLabel = make("label", "", "check-wrap");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = selectedKeys.has(p.firebaseKey);
+      cb.setAttribute("aria-label", "تحديد المشروع " + p.title);
+      cb.onchange = () => {
+        if (cb.checked) selectedKeys.add(p.firebaseKey);
+        else selectedKeys.delete(p.firebaseKey);
+        syncBulkBar(found);
+      };
+      checkLabel.append(cb, make("span", "تحديد للمسح"));
+      head.append(checkLabel);
+    }
+
     box.append(
-      make("span", p.subject, "tag"),
+      head,
       make("h3", p.title),
       make("small", "👤 " + p.student + " • " + p.date),
       make("p", p.description || "")
@@ -188,6 +243,7 @@ function showProjects() {
         if (!confirm("تمسح المشروع «" + p.title + "»؟")) return;
         try {
           await deleteProjectRTDB(p.firebaseKey);
+          selectedKeys.delete(p.firebaseKey);
           projects = projects.filter(x => x.firebaseKey !== p.firebaseKey);
           showSubjects();
           showProjects();
@@ -204,7 +260,59 @@ function showProjects() {
   if (!found.length) {
     $("list").append(make("div", projects.length ? "لا توجد نتائج." : "لا توجد مشاريع بعد.", "empty"));
   }
+
+  syncBulkBar(found);
 }
+
+$("selectAll").onchange = () => {
+  const word = $("search").value.trim().toLowerCase();
+  const subject = $("filter").value;
+  const visible = projects.filter(p =>
+    p.firebaseKey &&
+    ((p.title || "") + " " + (p.student || "")).toLowerCase().includes(word) &&
+    (!subject || p.subject === subject)
+  );
+  if ($("selectAll").checked) {
+    visible.forEach(p => selectedKeys.add(p.firebaseKey));
+  } else {
+    visible.forEach(p => selectedKeys.delete(p.firebaseKey));
+  }
+  showProjects();
+};
+
+$("clearSelectionBtn").onclick = () => {
+  selectedKeys.clear();
+  showProjects();
+};
+
+$("confirmDeleteBtn").onclick = async () => {
+  const keys = [...selectedKeys];
+  if (!keys.length) return;
+  if (!confirm(`تأكيد مسح (${keys.length}) مشروع محدد نهائياً؟`)) return;
+
+  $("confirmDeleteBtn").disabled = true;
+  $("clearSelectionBtn").disabled = true;
+  const originalText = $("confirmDeleteBtn").textContent;
+  $("confirmDeleteBtn").textContent = "جاري المسح...";
+
+  try {
+    await Promise.all(keys.map(k => deleteProjectRTDB(k)));
+    projects = projects.filter(p => !selectedKeys.has(p.firebaseKey));
+    selectedKeys.clear();
+    showSubjects();
+    showProjects();
+  } catch (e) {
+    console.error(e);
+    alert("حدث خطأ أثناء مسح بعض أو كل المشاريع المحددة.");
+    projects = await loadProjects();
+    showSubjects();
+    showProjects();
+  } finally {
+    $("confirmDeleteBtn").textContent = originalText;
+    $("clearSelectionBtn").disabled = false;
+    syncBulkBar();
+  }
+};
 
 $("form").addEventListener("submit", async function (event) {
   event.preventDefault();
@@ -266,6 +374,7 @@ $("form").addEventListener("submit", async function (event) {
 
 function setPublisher(value) {
   publisher = value;
+  if (!value) selectedKeys.clear();
   $("add").hidden = !value;
   $("publicView").hidden = value;
   $("loginForm").hidden = true;
@@ -308,3 +417,8 @@ loadProjects().then(data => {
 </body>
 </html>
 ```[cite: 5]
+
+### كيف تستخدمها؟
+1. سجل الدخول كناشر بكلمة السر `789789`، ثم اضغط **العودة للمشاريع (خروج)** لعرض قائمة المشاريع في وضع الناشر[cite: 5].
+2. سيظهر مربع **Checkbox** بجانب كل مشروع وخيار **تحديد الكل** مع عدّاد عدد المشاريع المحددة.
+3. زر **✅ تأكيد مسح المحدد** يبقى معطلاً حتى تحدد مشروعاً واحداً على الأقل، وعند الضغط عليه يطلب تأكيداً نهائياً ثم يحذف المشاريع المحددة من قاعدة البيانات.
