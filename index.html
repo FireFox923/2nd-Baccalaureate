@@ -41,7 +41,7 @@ button.confirm-btn{background:var(--bad);color:#fff}
 .project p{color:var(--muted);white-space:pre-wrap}
 .project h3{margin:6px 0}
 .file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:8px 0}
-.file-actions{display:flex;align-items:center;gap:12px}
+.file-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .file-actions button{width:auto;margin:0;padding:5px 10px;font-size:.9rem}
 .tag{color:var(--main);font-weight:bold}
 .top{background:transparent;color:var(--main);border:1px solid var(--line);border-radius:9px;padding:9px 12px;text-decoration:none}
@@ -51,7 +51,7 @@ button.confirm-btn{background:var(--bad);color:#fff}
 .preview-head button,.preview-head a{width:auto;margin:0;padding:4px 10px;font-size:.88rem;text-decoration:none}
 .preview-head button{background:transparent;color:var(--bad);border:1px solid var(--line)}
 .preview-box iframe,.preview-box img,.preview-box video,.preview-box audio{max-width:100%;width:100%;border-radius:8px;border:0}
-.preview-box iframe{height:450px;background:#fff}
+.preview-box iframe{height:450px;background:#000}
 .preview-box img{max-height:450px;width:auto;display:block;margin:auto}
 .preview-box video{max-height:480px;background:#000;display:block}
 .preview-box pre{margin:0;white-space:pre-wrap;max-height:380px;overflow:auto;font-family:Consolas,monospace;direction:ltr;text-align:left;background:var(--card);padding:10px;border-radius:8px}
@@ -82,7 +82,11 @@ footer .credits{margin-top:4px;font-size:.92rem}
         <div><label for="student">اسم الطالب</label><input id="student" required maxlength="60"></div>
         <div><label for="subject">المادة</label><input id="subject" required maxlength="40" placeholder="مثال: برمجة"></div>
         <div><label for="description">وصف المشروع</label><textarea id="description" rows="4" placeholder="اكتب تفاصيل المشروع هنا..."></textarea></div>
-        <div><label for="files">الملفات (مجموعها أقل من 5 جيجا — حفظ دائم لملفات حتى 15 ميجابايت)</label><input id="files" type="file" multiple></div>
+        <div>
+          <label for="mediaUrl">رابط فيديو يوتيوب أو رابط ملف/PDF (اختياري — دائم للجميع)</label>
+          <input id="mediaUrl" type="url" placeholder="مثال: https://youtu.be/VIDEO_ID أو رابط مباشر">
+        </div>
+        <div><label for="files">الملفات (مجموعها أقل من 5 جيجا)</label><input id="files" type="file" multiple></div>
         <div id="uploadProgressWrap" class="progress-wrap" hidden>
           <div class="progress-meta">
             <span id="progressLabel">جاري التحميل...</span>
@@ -130,7 +134,6 @@ footer .credits{margin-top:4px;font-size:.92rem}
 <script>
 const DB_URL = "https://nd-baccalaureate-5cbe9-default-rtdb.firebaseio.com";
 const MAX = 5 * 1024 * 1024 * 1024;
-const MAX_INLINE_FILE = 15 * 1024 * 1024;
 const PASSWORD = "789789";
 const $ = id => document.getElementById(id);
 
@@ -150,6 +153,20 @@ function make(tag, text, className) {
   e.textContent = text;
   if (className) e.className = className;
   return e;
+}
+
+function formatSize(bytes) {
+  if (!bytes || typeof bytes !== "number") return "";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
+
+function extractYouTubeId(url) {
+  if (!url || typeof url !== "string") return null;
+  const match = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+  return match ? match[1] : null;
 }
 
 function setUploadProgress(percent, label) {
@@ -218,28 +235,6 @@ function renderManageList() {
   syncManageControls();
 }
 
-function fileToDataUrlWithProgress(file, onFileProgress) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onprogress = e => {
-      if (e.lengthComputable && onFileProgress) {
-        onFileProgress(e.loaded / e.total);
-      }
-    };
-    reader.onload = () => {
-      if (onFileProgress) onFileProgress(1);
-      resolve({
-        name: file.name,
-        size: file.size,
-        mime: file.type || "",
-        data: reader.result
-      });
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
 function getRawSource(file) {
   if (!file) return null;
   if (typeof file === "string") return file;
@@ -298,113 +293,17 @@ function guessMimeType(file, src) {
     return explicitMime;
   }
 
-  if (typeof src === "string" && src.startsWith("data:")) {
-    const match = src.match(/^data:([^;]+)[;,]/i);
-    if (match && match[1] && match[1] !== "application/octet-stream") {
-      return match[1];
-    }
-  }
   return "application/octet-stream";
-}
-
-function detectMimeFromBytes(bytes, fallbackMime) {
-  if (!bytes || !bytes.length) return fallbackMime || "application/octet-stream";
-  if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
-    return "application/pdf";
-  }
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) {
-    return "image/png";
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
-    return "image/jpeg";
-  }
-  if (bytes.length >= 4 && bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3) {
-    return "video/webm";
-  }
-  if (bytes.length >= 8) {
-    const box = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
-    if (box === "ftyp") return "video/mp4";
-  }
-  return fallbackMime || "application/octet-stream";
 }
 
 function isVideoFile(file, mime, src) {
   const lower = (((file && (file.name || file.fileName || file.title)) || "")).toString().toLowerCase();
   const rawSrc = src || getRawSource(file) || "";
   return (
+    Boolean(typeof rawSrc === "string" && extractYouTubeId(rawSrc)) ||
     (mime && mime.startsWith("video/")) ||
-    (typeof rawSrc === "string" && rawSrc.startsWith("data:video/")) ||
     /\.(mp4|m4v|webm|ogg|ogv|mov|avi|mkv)(\?.*)?$/i.test(lower)
   );
-}
-
-function decodeBase64ToBytes(rawBase64) {
-  const clean = rawBase64.replace(/[^A-Za-z0-9+/=]/g, "");
-  const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-async function sourceToBlob(src, mimeType) {
-  if (!src) return null;
-  if (src instanceof File || src instanceof Blob) {
-    return new Blob([src], { type: mimeType || src.type || "application/octet-stream" });
-  }
-  if (typeof src !== "string") return null;
-
-  if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("blob:")) {
-    const resp = await fetch(src);
-    const rawBlob = await resp.blob();
-    const finalType = (!mimeType || mimeType === "application/octet-stream")
-      ? (rawBlob.type || "application/octet-stream")
-      : mimeType;
-    return new Blob([rawBlob], { type: finalType });
-  }
-
-  if (src.startsWith("data:")) {
-    const commaIdx = src.indexOf(",");
-    if (commaIdx === -1) return null;
-    const header = src.slice(0, commaIdx);
-    const body = src.slice(commaIdx + 1);
-    const isBase64 = /;base64/i.test(header);
-    const bytes = isBase64
-      ? decodeBase64ToBytes(body)
-      : new TextEncoder().encode(decodeURIComponent(body));
-    const resolvedMime = detectMimeFromBytes(bytes, mimeType);
-    return new Blob([bytes], { type: resolvedMime });
-  }
-
-  const bytes = decodeBase64ToBytes(src);
-  const resolvedMime = detectMimeFromBytes(bytes, mimeType);
-  return new Blob([bytes], { type: resolvedMime });
-}
-
-async function triggerDownload(file) {
-  const src = getRawSource(file);
-  if (!src) return;
-  const fileName = (file && (file.name || file.fileName || file.title)) || "file";
-  try {
-    const mime = guessMimeType(file, src);
-    const blob = await sourceToBlob(src, mime);
-    if (!blob) throw new Error("Empty blob");
-    const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = blobUrl;
-    a.download = fileName;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
-  } catch (e) {
-    console.error(e);
-    if (typeof src === "string") {
-      window.open(src, "_blank", "noopener,noreferrer");
-    }
-  }
 }
 
 function closeActivePreview(box) {
@@ -434,9 +333,6 @@ async function renderFilePreview(box, file) {
 
   const guessedMime = guessMimeType(file, src);
   const videoHint = isVideoFile(file, guessedMime, src);
-  const initialMime = videoHint && (!guessedMime || guessedMime === "application/octet-stream")
-    ? "video/mp4"
-    : guessedMime;
 
   const preview = make("div", "", "preview-box");
   preview.dataset.fileName = fileName;
@@ -453,18 +349,52 @@ async function renderFilePreview(box, file) {
   preview.append(head);
 
   const bodyArea = make("div", "", "preview-body");
-  bodyArea.append(make("small", "جاري تجهيز الملف..."));
   preview.append(bodyArea);
   box.append(preview);
 
+  if (typeof src === "string") {
+    const ytId = extractYouTubeId(src);
+    if (ytId) {
+      const openTabLink = make("a", "فتح في يوتيوب");
+      openTabLink.href = src;
+      openTabLink.target = "_blank";
+      openTabLink.rel = "noopener noreferrer";
+      headActions.prepend(openTabLink);
+
+      const frame = document.createElement("iframe");
+      frame.src = `https://www.youtube.com/embed/${ytId}`;
+      frame.title = fileName;
+      frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+      frame.allowFullscreen = true;
+      bodyArea.append(frame);
+      return;
+    }
+
+    const openTabLink = make("a", "تبويب جديد");
+    openTabLink.href = src;
+    openTabLink.target = "_blank";
+    openTabLink.rel = "noopener noreferrer";
+    headActions.prepend(openTabLink);
+
+    if (videoHint || guessedMime.startsWith("video/")) {
+      const vid = document.createElement("video");
+      vid.controls = true;
+      vid.playsInline = true;
+      vid.preload = "metadata";
+      vid.src = src;
+      bodyArea.append(vid);
+      return;
+    }
+
+    const frame = document.createElement("iframe");
+    frame.src = src;
+    frame.title = fileName;
+    bodyArea.append(frame);
+    return;
+  }
+
   try {
-    const blob = await sourceToBlob(src, initialMime);
-    if (!blob) throw new Error("Empty file");
-    const finalMime = (videoHint && (!blob.type || blob.type === "application/octet-stream"))
-      ? "video/mp4"
-      : (blob.type || initialMime);
-    const finalBlob = blob.type === finalMime ? blob : new Blob([blob], { type: finalMime });
-    const blobUrl = URL.createObjectURL(finalBlob);
+    const blobUrl = URL.createObjectURL(src);
     preview.dataset.blobUrl = blobUrl;
 
     const openTabLink = make("a", "تبويب جديد");
@@ -473,56 +403,56 @@ async function renderFilePreview(box, file) {
     openTabLink.rel = "noopener noreferrer";
     headActions.prepend(openTabLink);
 
-    bodyArea.replaceChildren();
-
-    if (videoHint || finalMime.startsWith("video/")) {
+    if (videoHint || guessedMime.startsWith("video/")) {
       const vid = document.createElement("video");
       vid.controls = true;
       vid.playsInline = true;
       vid.preload = "metadata";
-      const sourceEl = document.createElement("source");
-      sourceEl.src = blobUrl;
-      sourceEl.type = finalMime;
-      vid.append(sourceEl);
       vid.src = blobUrl;
-
-      const statusNote = make("small", "", "info");
-      vid.addEventListener("error", () => {
-        statusNote.className = "err";
-        statusNote.textContent = "تعذر تشغيل الفيديو داخل المربع؛ جرّب «تبويب جديد» أو «تحميل».";
-      });
-
-      bodyArea.append(vid, statusNote);
-      vid.play().catch(() => {});
-    } else if (finalMime.startsWith("image/")) {
+      bodyArea.append(vid);
+    } else if (guessedMime.startsWith("image/")) {
       const img = document.createElement("img");
       img.src = blobUrl;
       img.alt = fileName;
       bodyArea.append(img);
-    } else if (finalMime.startsWith("audio/")) {
+    } else if (guessedMime.startsWith("audio/")) {
       const aud = document.createElement("audio");
       aud.src = blobUrl;
       aud.controls = true;
       bodyArea.append(aud);
-    } else if (
-      finalMime.startsWith("text/") ||
-      finalMime === "application/json" ||
-      finalMime === "application/json;charset=utf-8"
-    ) {
-      const text = await finalBlob.text();
+    } else if (guessedMime.startsWith("text/") || guessedMime === "application/json") {
+      const text = await src.text();
       bodyArea.append(make("pre", text));
-    } else if (finalMime === "application/pdf" || finalMime.startsWith("text/html")) {
+    } else {
       const frame = document.createElement("iframe");
       frame.src = blobUrl;
       frame.title = fileName;
       bodyArea.append(frame);
-    } else {
-      bodyArea.append(make("small", "المعاينة المباشرة لهذه الصيغة غير مدعومة، يمكنك فتحه في تبويب جديد أو تحميله."));
     }
   } catch (err) {
     console.error(err);
-    bodyArea.replaceChildren(make("small", "تعذر عرض الملف مباشرة في الصفحة، جرّب زر التحميل.", "err"));
+    bodyArea.append(make("small", "تعذر عرض الملف مباشرة في الصفحة، جرّب زر التحميل.", "err"));
   }
+}
+
+async function triggerDownload(file) {
+  const src = getRawSource(file);
+  if (!src) return;
+  const fileName = (file && (file.name || file.fileName || file.title)) || "file";
+
+  if (typeof src === "string") {
+    window.open(src, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  const url = URL.createObjectURL(src);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 async function loadProjects() {
@@ -604,24 +534,32 @@ function showProjects() {
       make("p", p.description || "")
     );
 
-    const fileList = Array.isArray(p.files) ? p.files : [];
+    const fileList = Array.isArray(p.files) ? [...p.files] : [];
+    if (p.mediaUrl) {
+      fileList.unshift({
+        name: extractYouTubeId(p.mediaUrl) ? "فيديو يوتيوب مرفق" : "رابط ملف مرفق",
+        url: p.mediaUrl
+      });
+    }
+
     fileList.forEach(f => {
       const normalizedFile = typeof f === "string" ? { name: f.split("/").pop() || "ملف", url: f } : f;
       const fileName = (normalizedFile && (normalizedFile.name || normalizedFile.fileName || normalizedFile.title)) || "ملف";
+      const sizeText = normalizedFile && normalizedFile.size ? ` (${formatSize(normalizedFile.size)})` : "";
       const src = getRawSource(normalizedFile);
       const mime = guessMimeType(normalizedFile, src);
       const isVid = isVideoFile(normalizedFile, mime, src);
 
       if (src) {
         const row = make("div", "", "file-row");
-        row.append(make("span", (isVid ? "🎬 " : "📎 ") + fileName));
+        row.append(make("span", (isVid ? "🎬 " : "📎 ") + fileName + sizeText));
 
         const actions = make("div", "", "file-actions");
         const viewBtn = make("button", isVid ? "▶️ تشغيل" : "👁️ عرض");
         viewBtn.type = "button";
         viewBtn.onclick = () => renderFilePreview(box, normalizedFile);
 
-        const dlBtn = make("button", "⬇️ تحميل");
+        const dlBtn = make("button", "⬇️ فتح / تحميل");
         dlBtn.type = "button";
         dlBtn.onclick = () => triggerDownload(normalizedFile);
 
@@ -629,7 +567,10 @@ function showProjects() {
         row.append(actions);
         box.append(row);
       } else {
-        box.append(make("small", "📎 " + fileName + " (لم يتم حفظ بيانات هذا الملف في قاعدة البيانات)"));
+        const row = make("div", "", "file-row");
+        row.append(make("span", (isVid ? "🎬 " : "📎 ") + fileName + sizeText));
+        row.append(make("small", "متاح في جلسة الرفع الأصلية فقط"));
+        box.append(row);
       }
     });
 
@@ -692,6 +633,7 @@ $("form").addEventListener("submit", async function (event) {
   const student = $("student").value.trim();
   const subject = $("subject").value.trim();
   const description = $("description").value.trim();
+  const mediaUrl = $("mediaUrl").value.trim();
   const files = Array.from($("files").files);
 
   if (!title || !student || !subject) {
@@ -707,51 +649,38 @@ $("form").addEventListener("submit", async function (event) {
 
   $("send").disabled = true;
   setMsg($("message"), "", "info");
-  setUploadProgress(5, "تجهيز الملفات...");
+  setUploadProgress(15, "تجهيز بيانات المشروع...");
 
   try {
-    const savedFiles = [];
-    const totalFiles = files.length;
-
-    for (let i = 0; i < totalFiles; i++) {
-      const file = files[i];
-      const localId = `${Date.now()}_${idxRandom()}`;
+    const savedFiles = files.map((file, idx) => {
+      const localId = `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
       localSessionFiles.set(localId, file);
+      setUploadProgress(15 + ((idx + 1) / Math.max(1, files.length)) * 35, `تجهيز الملف: ${file.name}`);
+      return {
+        name: file.name,
+        size: file.size,
+        mime: file.type || "",
+        localId
+      };
+    });
 
-      if (file.size <= MAX_INLINE_FILE) {
-        const item = await fileToDataUrlWithProgress(file, ratio => {
-          const overall = ((i + ratio) / totalFiles) * 60;
-          setUploadProgress(overall, `جاري قراءة الملف (${i + 1} من ${totalFiles}): ${file.name}`);
-        });
-        savedFiles.push({ ...item, localId });
-      } else {
-        savedFiles.push({
-          name: file.name,
-          size: file.size,
-          mime: file.type || "",
-          localId,
-          largeFile: true
-        });
-        setUploadProgress(((i + 1) / totalFiles) * 60, `تم تجهيز الملف الكبير للجلسة الحالية: ${file.name}`);
-      }
-    }
-
-    setUploadProgress(65, "جاري رفع المشروع إلى قاعدة البيانات...");
+    setUploadProgress(55, "جاري نشر بيانات المشروع...");
     const project = {
       id: Date.now(),
       title,
       student,
       subject,
       description,
+      mediaUrl,
       files: savedFiles,
       date: new Date().toLocaleDateString("ar-EG")
     };
 
     const createdProject = await saveProjectRTDBWithProgress(project, ratio => {
-      setUploadProgress(65 + ratio * 35, "جاري حفظ البيانات...");
+      setUploadProgress(55 + ratio * 45, "جاري حفظ المشروع...");
     });
 
-    setUploadProgress(100, "اكتمل التحميل");
+    setUploadProgress(100, "اكتمل النشر");
     projects.unshift(createdProject);
     this.reset();
     setMsg($("message"), "تم نشر المشروع بنجاح ✅", "ok");
@@ -761,15 +690,11 @@ $("form").addEventListener("submit", async function (event) {
   } catch (e) {
     console.error(e);
     hideUploadProgress();
-    setMsg($("message"), "تعذر الحفظ، تحقق من قاعدة البيانات أو حجم الملف.", "err");
+    setMsg($("message"), "تعذر الحفظ، تحقق من قاعدة البيانات.", "err");
   } finally {
     $("send").disabled = false;
   }
 });
-
-function idxRandom() {
-  return Math.random().toString(36).slice(2, 9);
-}
 
 function setPublisher(value) {
   publisher = value;
