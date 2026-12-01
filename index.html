@@ -40,6 +40,7 @@ button.confirm-btn{background:var(--bad);color:#fff}
 .tag{color:var(--main);font-weight:bold}
 .top{background:transparent;color:var(--main);border:1px solid var(--line);border-radius:9px;padding:9px 12px;text-decoration:none}
 footer{text-align:center;color:var(--muted);padding:16px}
+footer .credits{margin-top:4px;font-size:.92rem}
 </style>
 </head>
 <body>
@@ -96,7 +97,10 @@ footer{text-align:center;color:var(--muted);padding:16px}
   </div>
 </main>
 
-<footer>© <span id="year"></span> 2nd-Baccalaureate projects</footer>
+<footer>
+  <div>© <span id="year"></span> 2nd-Baccalaureate projects</div>
+  <div class="credits">Credits: <strong>FireFox_x</strong> • للتواصل: <a href="tel:01221192867">01221192867</a></div>
+</footer>
 
 <script>
 const DB_URL = "https://nd-baccalaureate-5cbe9-default-rtdb.firebaseio.com";
